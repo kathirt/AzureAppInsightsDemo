@@ -1,0 +1,148 @@
+# ===========================================================================
+# CI/CD Pipeline — Build .NET 8 API and deploy to both Windows & Linux
+# App Service instances. Infrastructure is deployed first via Bicep.
+#
+# Required GitHub Secrets:
+#   AZURE_CREDENTIALS — Service principal JSON (or use OIDC federation)
+#   AZURE_RG          — Resource group name (e.g. "rg-appinsights-demo")
+#
+# Triggers on push to main or manual dispatch.
+# ===========================================================================
+
+name: Build and Deploy App Insights Demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'infra/**'
+      - '.github/workflows/**'
+  workflow_dispatch:
+    inputs:
+      deploy_infra:
+        description: 'Deploy infrastructure (Bicep)?'
+        type: boolean
+        default: true
+      environment_name:
+        description: 'Environment name prefix'
+        type: string
+        default: 'demo'
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  APP_PATH: './src/AppInsightsDemo.Api'
+
+# ---------------------------------------------------------------------------
+# Job 1: Deploy Azure infrastructure via Bicep
+# ---------------------------------------------------------------------------
+jobs:
+  deploy-infra:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.deploy_infra == 'true' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      windowsAppName: ${{ steps.deploy.outputs.windowsAppName }}
+      linuxAppName: ${{ steps.deploy.outputs.linuxAppName }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Deploy Bicep template
+        id: deploy
+        uses: azure/arm-deploy@v2
+        with:
+          resourceGroupName: ${{ secrets.AZURE_RG }}
+          template: ./infra/main.bicep
+          parameters: >
+            environmentName=${{ github.event.inputs.environment_name || 'demo' }}
+            alertEmailAddress=admin@contoso.com
+          failOnStdErr: false
+
+  # ---------------------------------------------------------------------------
+  # Job 2: Build the .NET 8 application
+  # ---------------------------------------------------------------------------
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore dependencies
+        run: dotnet restore ${{ env.APP_PATH }}
+
+      - name: Build
+        run: dotnet build ${{ env.APP_PATH }} --configuration Release --no-restore
+
+      - name: Publish
+        run: dotnet publish ${{ env.APP_PATH }} -c Release -o ${{ github.workspace }}/publish --no-build
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-package
+          path: ${{ github.workspace }}/publish
+          retention-days: 3
+
+  # ---------------------------------------------------------------------------
+  # Job 3: Deploy to Windows App Service
+  # ---------------------------------------------------------------------------
+  deploy-windows:
+    needs: [build, deploy-infra]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: production-windows
+      url: https://${{ needs.deploy-infra.outputs.windowsAppName }}.azurewebsites.net
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: app-package
+          path: app-package
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Deploy to Windows App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ needs.deploy-infra.outputs.windowsAppName || format('appinsights-{0}-win', github.event.inputs.environment_name || 'demo') }}
+          package: app-package
+
+  # ---------------------------------------------------------------------------
+  # Job 4: Deploy to Linux App Service
+  # ---------------------------------------------------------------------------
+  deploy-linux:
+    needs: [build, deploy-infra]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: production-linux
+      url: https://${{ needs.deploy-infra.outputs.linuxAppName }}.azurewebsites.net
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: app-package
+          path: app-package
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Deploy to Linux App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ needs.deploy-infra.outputs.linuxAppName || format('appinsights-{0}-linux', github.event.inputs.environment_name || 'demo') }}
+          package: app-package

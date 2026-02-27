@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Azure App Insights — Observability Demo</title>
+  <style>
+    /* ── Reset & Base ─────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:         #f3f5f9;
+      --bg2:        #ffffff;
+      --bg3:        #eef1f6;
+      --border:     #d0d5e0;
+      --text:       #1a1d2e;
+      --muted:      #6b7280;
+      --azure:      #0078d4;
+      --azure-lt:   #005a9e;
+      --cyan:       #007a82;
+      --green:      #107c10;
+      --green-lt:   #0e7a0e;
+      --red:        #c4262e;
+      --red-lt:     #a4262c;
+      --purple:     #6b3fa0;
+      --orange:     #b45a00;
+      --yellow:     #7a5c00;
+      --teal:       #005f73;
+      --radius:     10px;
+      --shadow:     0 4px 24px rgba(0,0,0,0.1);
+    }
+    html { font-size: 15px; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    /* ── Scrollbar ────────────────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg3); }
+    ::-webkit-scrollbar-thumb { background: #b0b8cc; border-radius: 3px; }
+
+    /* ── Header ───────────────────────────────────────────────────────── */
+    .header {
+      background: linear-gradient(135deg, #004c87 0%, #0063b1 60%, #0078d4 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+    .header-logo {
+      width: 36px; height: 36px;
+      background: linear-gradient(135deg, var(--azure) 0%, var(--cyan) 100%);
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 20px; flex-shrink: 0;
+    }
+    .header-title { flex: 1; }
+    .header-title h1 { font-size: 1.25rem; font-weight: 600; color: #fff; }
+    .header-title p  { font-size: 0.85rem; color: rgba(255,255,255,0.75); }
+    .header-badge {
+      background: rgba(255,255,255,0.2);
+      border: 1px solid rgba(255,255,255,0.45);
+      color: #fff;
+      padding: 3px 10px;
+      border-radius: 20px;
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+
+    /* ── Config Bar ───────────────────────────────────────────────────── */
+    .config-bar {
+      background: var(--bg2);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .config-bar label { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
+    .config-input {
+      background: var(--bg3);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      padding: 5px 10px;
+      font-size: 0.8rem;
+      min-width: 280px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .config-input:focus { border-color: var(--azure); }
+    .config-sep { color: var(--border); }
+    .status-chip {
+      padding: 3px 10px;
+      border-radius: 20px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: default;
+    }
+    .status-chip.online  { background: #e6f4e6; color: #107c10; border: 1px solid #a8d5a8; }
+    .status-chip.offline { background: #fdecea; color: #a4262c; border: 1px solid #f5b4b4; }
+    .status-chip.unknown { background: var(--bg3); color: var(--muted); border: 1px solid var(--border); }
+
+    /* ── Layout ───────────────────────────────────────────────────────── */
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 0;
+      height: calc(100vh - 102px);
+    }
+    .main-scroll { overflow-y: auto; padding: 20px 24px; }
+    .sidebar { border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; background: #fff; }
+
+    /* ── Section Header ───────────────────────────────────────────────── */
+    .section-header {
+      display: flex; align-items: center; gap: 8px;
+      margin-bottom: 14px; margin-top: 24px;
+    }
+    .section-header:first-child { margin-top: 0; }
+    .section-header h2 { font-size: 0.9rem; font-weight: 600; color: #8892aa; text-transform: uppercase; letter-spacing: 0.08em; }
+    .section-line { flex: 1; height: 1px; background: var(--border); }
+
+    /* ── Cards Grid ───────────────────────────────────────────────────── */
+    .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; height: auto; } .cards { grid-template-columns: 1fr; } .sidebar { height: 350px; border-left: none; border-top: 1px solid var(--border); } }
+
+    /* ── Card ─────────────────────────────────────────────────────────── */
+    .card {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.2s, transform 0.15s;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+    }
+    .card:hover { border-color: #a8b0c8; transform: translateY(-1px); box-shadow: 0 3px 10px rgba(0,0,0,0.1); }
+    .card.active-card { border-color: var(--azure) !important; box-shadow: 0 0 0 2px rgba(0,120,212,0.2); }
+
+    .card-head { display: flex; align-items: flex-start; gap: 10px; }
+    .card-icon {
+      width: 36px; height: 36px; border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 17px; flex-shrink: 0;
+    }
+    .card-meta { flex: 1; min-width: 0; }
+    .card-meta h3 { font-size: 0.95rem; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card-num { font-size: 0.65rem; font-weight: 700; padding: 1px 6px; border-radius: 10px; margin-right: 4px; }
+
+    .card-desc { font-size: 0.83rem; color: var(--muted); line-height: 1.55; }
+
+    .telemetry-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+    .tag {
+      font-size: 0.65rem; font-weight: 600; padding: 2px 7px;
+      border-radius: 10px; letter-spacing: 0.02em;
+    }
+
+    /* ── Buttons ──────────────────────────────────────────────────────── */
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .btn {
+      padding: 6px 13px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      font-size: 0.82rem;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn:active:not(:disabled) { transform: scale(0.97); }
+
+    .btn-primary  { background: var(--azure);  color: #fff; }
+    .btn-primary:hover:not(:disabled)  { background: #0068b8; }
+    .btn-danger   { background: #fdecea; color: #a4262c; border-color: #f5b4b4; }
+    .btn-danger:hover:not(:disabled)   { background: #fad5d3; }
+    .btn-warning  { background: #fff4e0; color: #8a4500; border-color: #ffc97a; }
+    .btn-warning:hover:not(:disabled)  { background: #ffe8c0; }
+    .btn-ghost    { background: var(--bg3); color: var(--muted); border-color: var(--border); }
+    .btn-ghost:hover:not(:disabled)    { color: var(--text); border-color: #9aa0b8; }
+    .btn-purple   { background: #f0eafa; color: #6b3fa0; border-color: #c9b3e8; }
+    .btn-purple:hover:not(:disabled)   { background: #e4d8f5; }
+    .btn-teal     { background: #e0f5f7; color: #005f73; border-color: #88ccd4; }
+    .btn-teal:hover:not(:disabled)     { background: #c8eef2; }
+    .btn-portal   { background: #e8f4fb; color: #005a9e; border-color: #9acbea; font-size: 0.72rem; }
+    .btn-portal:hover { background: #d0e8f5; }
+    .btn-sm { padding: 4px 9px; font-size: 0.76rem; }
+
+    /* ── Response Output ──────────────────────────────────────────────── */
+    .response-panel {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 0.76rem;
+      font-family: 'Cascadia Code', 'Consolas', monospace;
+      max-height: 130px;
+      overflow-y: auto;
+      display: none;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-all;
+      line-height: 1.6;
+    }
+    .response-panel.visible { display: block; }
+    .response-success { color: #107c10; }
+    .response-error   { color: #a4262c; }
+    .response-info    { color: #005a9e; }
+    .response-muted   { color: var(--muted); }
+
+    /* ── Custom Order Form ────────────────────────────────────────────── */
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .form-group { display: flex; flex-direction: column; gap: 3px; }
+    .form-group label { font-size: 0.75rem; color: var(--muted); }
+    .form-group select, .form-group input[type=number] {
+      background: var(--bg3);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      color: var(--text);
+      padding: 5px 8px;
+      font-size: 0.82rem;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .form-group select:focus, .form-group input[type=number]:focus { border-color: var(--azure); }
+
+    /* ── Divider ──────────────────────────────────────────────────────── */
+    .divider { height: 1px; background: var(--border); }
+
+    /* ── Platform Compare ─────────────────────────────────────────────── */
+    .platform-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .platform-card {
+      background: #f0f4fa;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px;
+    }
+    .platform-card h4 { font-size: 0.78rem; font-weight: 600; margin-bottom: 6px; }
+    .platform-card .result-line { font-size: 0.72rem; color: var(--muted); margin-top: 4px; font-family: monospace; }
+
+    /* ── Feature Table ────────────────────────────────────────────────── */
+    .feat-table { width: 100%; font-size: 0.73rem; border-collapse: collapse; }
+    .feat-table th { text-align: left; color: var(--muted); padding: 5px 8px; border-bottom: 1px solid var(--border); font-weight: 500; }
+    .feat-table td { padding: 4px 8px; border-bottom: 1px solid #e8ecf4; }
+    .feat-table tr:last-child td { border-bottom: none; }
+    .check-y { color: #107c10; }
+    .check-n { color: #a4262c; }
+
+    /* ── Sidebar: Activity Feed ───────────────────────────────────────── */
+    .sidebar-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .sidebar-header h3 { font-size: 0.86rem; font-weight: 600; color: var(--text); }
+    .live-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: #107c10;
+      box-shadow: 0 0 6px #67c267;
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.5;transform:scale(0.85)} }
+    .activity-feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 0;
+    }
+    .activity-item {
+      padding: 8px 16px;
+      border-bottom: 1px solid #edf0f7;
+      animation: slideIn 0.2s ease;
+    }
+    @keyframes slideIn { from{opacity:0;transform:translateY(-6px)} to{opacity:1;transform:translateY(0)} }
+    .activity-item:last-child { border-bottom: none; }
+    .activity-time { font-size: 0.65rem; color: var(--muted); font-family: monospace; }
+    .activity-method {
+      display: inline-block;
+      font-size: 0.63rem;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 3px;
+      margin-right: 4px;
+      font-family: monospace;
+    }
+    .method-get    { background: #dbeeff; color: #004f8c; }
+    .method-post   { background: #dff0df; color: #0a5c0a; }
+    .method-delete { background: #fdecea; color: #a4262c; }
+    .activity-url  { font-size: 0.76rem; color: var(--text); font-family: monospace; word-break: break-all; }
+    .activity-status {
+      display: inline-block;
+      font-size: 0.63rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 3px;
+      margin-top: 3px;
+      font-family: monospace;
+    }
+    .status-2xx { background: #dff0df; color: #0a5c0a; }
+    .status-4xx, .status-5xx { background: #fdecea; color: #a4262c; }
+    .activity-telemetry { font-size: 0.65rem; color: var(--muted); margin-top: 2px; }
+
+    .sidebar-stats {
+      border-top: 1px solid var(--border);
+      padding: 10px 16px;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+      flex-shrink: 0;
+      background: #f8fafc;
+    }
+    .stat { text-align: center; }
+    .stat-val { font-size: 1.1rem; font-weight: 700; color: var(--text); }
+    .stat-lbl { font-size: 0.62rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+
+    /* ── Loading Spinner ──────────────────────────────────────────────── */
+    .spinner {
+      display: inline-block;
+      width: 11px; height: 11px;
+      border: 2px solid rgba(255,255,255,0.4);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── KQL Block ────────────────────────────────────────────────────── */
+    .kql-block {
+      background: #f5f0ff;
+      border: 1px solid #d4c8f0;
+      border-left: 3px solid #6b3fa0;
+      border-radius: 0 6px 6px 0;
+      padding: 8px 12px;
+      font-size: 0.71rem;
+      font-family: 'Cascadia Code', 'Consolas', monospace;
+      color: #3b1f6b;
+      white-space: pre;
+      overflow-x: auto;
+      line-height: 1.65;
+      position: relative;
+    }
+    .kql-copy {
+      position: absolute; top: 6px; right: 6px;
+      background: #ede8fa; border: 1px solid #c9b8e8;
+      color: var(--muted); font-size: 0.65rem; padding: 2px 7px;
+      border-radius: 4px; cursor: pointer;
+    }
+    .kql-copy:hover { color: var(--text); }
+
+    /* ── Toast ────────────────────────────────────────────────────────── */
+    #toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #1a1d2e; border: 1px solid #3a3d52;
+      color: #e2e4f0; padding: 9px 18px; border-radius: 8px;
+      font-size: 0.8rem; z-index: 999; opacity: 0;
+      transition: opacity 0.2s; pointer-events: none;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+    }
+    #toast.show { opacity: 1; }
+
+    /* ── Full Demo Button ─────────────────────────────────────────────── */
+    .run-all-bar {
+      background: linear-gradient(90deg, #e8f2fc, #eaf8fa);
+      border: 1px solid #b8d8f0;
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+      box-shadow: 0 1px 4px rgba(0,120,212,0.08);
+    }
+    .run-all-bar p { font-size: 0.83rem; color: var(--muted); flex: 1; }
+    .run-all-bar strong { color: var(--text); }
+
+    /* ── Colour helpers ───────────────────────────────────────────────── */
+    .col-azure  { color: #004f8c; }
+    .col-cyan   { color: #006b73; }
+    .col-green  { color: #0a5c0a; }
+    .col-red    { color: #a4262c; }
+    .col-purple { color: #5b33a0; }
+    .col-orange { color: #8a4500; }
+    .col-yellow { color: #6b4e00; }
+    .col-teal   { color: #005060; }
+
+    .bg-azure  { background: #dbeeff; }
+    .bg-cyan   { background: #d8f5f7; }
+    .bg-green  { background: #dff0df; }
+    .bg-red    { background: #fdecea; }
+    .bg-purple { background: #f0eafa; }
+    .bg-orange { background: #fff1e0; }
+    .bg-yellow { background: #fffbe0; }
+    .bg-teal   { background: #e0f4f5; }
+  </style>
+</head>
+<body>
+
+<!-- ── Header ──────────────────────────────────────────────────────────── -->
+<header class="header">
+  <div class="header-logo">📊</div>
+  <div class="header-title">
+    <h1>Azure Application Insights Demo</h1>
+    <p>.NET 8 Web API on App Service (Windows &amp; Linux) — Observability &amp; Performance Tuning</p>
+  </div>
+  <span class="header-badge">Live Demo</span>
+</header>
+
+<!-- ── Config Bar ──────────────────────────────────────────────────────── -->
+<div class="config-bar">
+  <label>API (Windows):</label>
+  <input class="config-input" id="cfgWin" type="url" value="" placeholder="https://appinsights-demo-win.azurewebsites.net" />
+  <span class="config-sep">|</span>
+  <label>API (Linux):</label>
+  <input class="config-input" id="cfgLinux" type="url" placeholder="https://appinsights-demo-linux.azurewebsites.net" style="min-width:200px" />
+  <span class="config-sep">|</span>
+  <label>App Insights Portal:</label>
+  <input class="config-input" id="cfgPortal" type="url" placeholder="https://portal.azure.com/#resource/.../components/appinsights-demo-ai" style="min-width:160px" />
+  <span class="status-chip unknown" id="statusChipWin">Win: –</span>
+  <span class="status-chip unknown" id="statusChipLinux">Linux: –</span>
+  <button class="btn btn-ghost btn-sm" onclick="checkHealth()">↺ Check</button>
+</div>
+
+<!-- ── Layout ───────────────────────────────────────────────────────────── -->
+<div class="layout">
+  <!-- Main Content -->
+  <div class="main-scroll" id="mainContent">
+
+    <!-- Run All Demo -->
+    <div class="run-all-bar">
+      <span style="font-size:22px">🚀</span>
+      <p><strong>Full Demo Mode:</strong> Runs all 8 sections sequentially — fires requests, shows responses, opens portal blades. Use for stand-alone demos.</p>
+      <button class="btn btn-primary" id="btnRunAll" onclick="runFullDemo()">▶ Run Full Demo</button>
+      <button class="btn btn-ghost btn-sm" onclick="clearAll()">✕ Clear All</button>
+    </div>
+
+    <!-- ────────────────────────────────────────────────────────────────── -->
+    <!-- SECTION 1 — LIVE METRICS                                          -->
+    <!-- ────────────────────────────────────────────────────────────────── -->
+    <div class="section-header">
+      <span class="col-cyan" style="font-size:16px">⚡</span>
+      <h2>Real-Time Observability</h2>
+      <div class="section-line"></div>
+    </div>
+    <div class="cards">
+      <div class="card" id="card1">
+        <div class="card-head">
+          <div class="card-icon bg-cyan"><span>📡</span></div>
+          <div class="card-meta">
+            <h3><span class="card-num col-cyan" style="background:rgba(0,183,195,0.15)">§1</span>Live Metrics Stream</h3>
+          </div>
+        </div>
+        <p class="card-desc">Real-time push from SDK → portal. ~1 second latency. Shows request rate, latency, and failures as they happen — no queries or sampling.</p>
+        <div class="telemetry-tags">
+          <span class="tag col-azure bg-azure">requests</span>
+          <span class="tag col-cyan bg-cyan">dependencies</span>
+          <span class="tag col-red bg-red">exceptions</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="section1_burst()">⚡ Fire 20 Requests</button>
+          <button class="btn btn-portal" onclick="openPortal('quickPulse')">🌐 Live Metrics →</button>
+        </div>
+        <div class="response-panel" id="resp1"></div>
+      </div>
+
+      <!-- ── Section 2 ── -->
+      <div class="card" id="card2">
+        <div class="card-head">
+          <div class="card-icon bg-azure"><span>📈</span></div>
+          <div class="card-meta">
+            <h3><span class="card-num col-azure" style="background:rgba(0,120,212,0.15)">§2</span>Performance &amp; Latency</h3>
+          </div>
+        </div>
+        <p class="card-desc">Automatic request tracking with P50/P95/P99 percentiles per endpoint. Drill from aggregate view → specific request → end-to-end timeline.</p>
+        <div class="telemetry-tags">
+          <span class="tag col-azure bg-azure">requests</span>
+          <span class="tag col-yellow" style="background:rgba(255,210,0,0.15)">duration</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="section2_normal()">📡 Normal Requests (5×)</button>
+          <button class="btn btn-warning" onclick="section2_slow()">🐢 Slow Requests (3×)</button>
+          <button class="btn btn-portal" onclick="openPortal('performance')">🌐 Performance →</button>
+        </div>
+        <div class="response-panel" id="resp2"></div>
+      </div>
+    </div>
+
+    <!-- ────────────────────────────────────────────────────────────────── -->
+    <!-- SECTION 3 & 4 — CUSTOM TELEMETRY                                  -->
+    <!-- ────────────────────────────────────────────────────────────────── -->
+    <div class="section-header" style="margin-top:18px">
+      <span class="col-purple" style="font-size:16px">🎯</span>
+      <h2>Custom Telemetry</h2>
+      <div class="section-line"></div>
+    </div>
+    <div class="cards">
+      <!-- Custom Events & Metrics -->
+      <div class="card" id="card3">
+        <div class="card-head">
+          <div class="card-icon bg-purple"><span>🛒</span></div>
+          <div class="card-meta">
+            <h3><span class="card-num col-purple" style="background:rgba(139,92,246,0.15)">§3</span>Custom Events &amp; Metrics</h3>
+          </div>
+        </div>
+        <p class="card-desc"><code>TelemetryClient.TrackEvent()</code> captures business actions. Properties = filterable dimensions. Measurements = numeric aggregates. <code>GetMetric()</code> for high-throughput counters.</p>
+        <div class="telemetry-tags">
+          <span class="tag col-purple bg-purple">customEvents</span>
+          <span class="tag col-teal bg-teal">customMetrics</span>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Customer Tier</label>
+            <select id="orderTier">
+              <option value="Gold">Gold</option>
+              <option value="Silver">Silver</option>
+              <option value="Standard" selected>Standard</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Payment Method</label>
+            <select id="orderPayment">
+              <option value="CreditCard">Credit Card</option>
+              <option value="PayPal">PayPal</option>
+              <option value="BankTransfer">Bank Transfer</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Total ($)</label>
+            <input type="number" id="orderTotal" value="99.99" min="1" max="9999" step="0.01" />
+          </div>
+          <div class="form-group">
+            <label>Items</label>
+            <input type="number" id="orderItems" value="2" min="1" max="20" />
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-purple" onclick="section3_placeOrder()">📦 Place Order</button>
+          <button class="btn btn-ghost btn-sm" onclick="section3_bulk()">⚡ Place 5 (Mixed Tiers)</button>
+          <button class="btn btn-portal" onclick="openPortalLogs('OrderPlaced')">🌐 Logs (KQL) →</button>
+        </div>
+        <div class="kql-block" id="kql3">customEvents
+| where name == "OrderPlaced"
+| extend tier  = tostring(customDimensions["CustomerTier"]),
+         total = todouble(customMeasurements["OrderTotal"])
+| summarize orders = count(), revenue = round(sum(total),2) by tier
+| order by revenue desc<button class="kql-copy" onclick="copyKql('kql3')">copy</button></div>
+        <div class="response-panel" id="resp3"></div>
+      </div>
+
+      <!-- Distributed Tracing -->
+      <div class="card" id="card4">
+        <div class="card-head">
+          <div class="card-icon bg-green"><span>🔗</span></div>
+          <div class="card-meta">
+            <h3><span class="card-num col-green" style="background:rgba(19,161,14,0.15)">§4</span>Distributed Tracing</h3>
+          </div>
+        </div>
+        <p class="card-desc">SDK auto-injects W3C <code>traceparent</code> headers into all outgoing HTTP calls. Every dependency shares the same <code>operation_Id</code> as its parent request — end-to-end trace in one view.</p>
+        <div class="telemetry-tags">
+          <span class="tag col-azure bg-azure">requests</span>
+          <span class="tag col-cyan bg-cyan">dependencies</span>
+          <span class="tag col-green bg-green">operations</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="section4_trace(1)">🔗 Trace Order #1</button>
+          <button class="btn btn-ghost btn-sm" onclick="section4_multi()">⚡ Trace 1–5</button>
+          <button class="btn btn-portal" onclick="openPortal('searchV1')">🌐 Transaction Search →</button>
+        </div>
+        <div class="kql-block" id="kql4">// After tracing — find the operation_Id:
+requests | where name contains "orders/{id}" | take 1 | project operation_Id
+// Then see the full distributed trace:
+union requests, dependencies, traces
+| where operation_Id == "&lt;paste_operation_Id&gt;"
+| order by timestamp asc | project timestamp, itemType, name, duration<button class="kql-copy" onclick="copyKql('kql4')">copy</button></div>
+        <div class="response-panel" id="resp4"></div>
+      </div>
+    </div>
+
+    <!-- ────────────────────────────────────────────────────────────────── -->
+    <!-- SECTION 5 & 6 — FAILURES & MAP                                    -->
+    <!-- ────────────────────────────────────────────────────────────────── -->
+    <div class="section-header" style="margin-top:18px">
+      <span class="col-red" style="font-size:16px">🔥</span>
+      <h2>Failure Analysis &amp; Topology</h2>
+      <div class="section-line"></div>
+    </div>
+    <div class="cards">
+      <!-- Failures -->
+      <div class="card" id="card5">
+        <div class="card-head">
+          <div class="card-icon bg-red"><span>💥</span></div>
+          <div class="card-meta">
+            <h3><span class="card-num col-red" style="background:rgba(209,52,56,0.15)">§5</span>Failure Analysis</h3>
+          </div>
+        </div>
+        <p class="card-desc">Automatic exception capture + <code>TrackException()</code> with custom properties. Drill path: failure rate → operation → exception type → stack trace + properties.</p>
+        <div class="telemetry-tags">
+          <span class="tag col-red bg-red">exceptions</span>
+          <span class="tag col-azure bg-azure">failed requests</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-danger" onclick="section5_error()">💥 Trigger Exception</button>
+          <button class="btn btn-danger" onclick="section5_random()">🎲 Random Errors (10×)</button>
+          <button class="btn btn-portal" onclick="openPortal('failures')">🌐 Failures Blade →</button>
+        </div>
+        <div class="kql-block" id="kql5">exceptions
+| where timestamp > ago(30m)
+| summarize count() by type, outerMessage
+| order by count_ desc<button class="kql-copy" onclick="copyKql('kql5')">copy</button></div>
+        <div class="response-panel" id="resp5"></div>
+      </div>
+
+      <!-- Application Map -->
+      <div class="card" id="card6">
+        <div class="card-head">
+          <div class="card-icon bg-orange"><span>🗺️</span></div>
+          <div class="card-meta">
+            <h3><span class="card-num col-orange" style="background:rgba(255,140,0,0.15)">§6</span>Application Map</h3>
+          </div>
+        </div>
+        <p class="card-desc">Auto-generated topology from live telemetry. Every component the app communicates with appears as a node with health indicators — request rate, latency, failure rate.</p>
+        <div class="telemetry-tags">
+          <span class="tag col-cyan bg-cyan">dependencies</span>
+          <span class="tag col-azure bg-azure">requests</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-warning" onclick="section6_populate()">🗺️ Populate Map (15 calls)</button>
+          <button class="btn btn-portal" onclick="openPortal('applicationMap')">🌐 Application Map →</button>
+        </div>
+        <div class="kql-block" id="kql6">// App map data — request + dependency correlation:
+requests | where timestamp > ago(1h)
+| join kind=inner ( dependencies | where timestamp > ago(1h)
+  | project operation_Id, depType=type, depTarget=target, depDuration=duration
+) on operation_Id
+| summarize calls=dcount(operation_Id), avgDep=round(avg(depDuration),1) by depTarget
+| order by calls desc<button class="kql-copy" onclick="copyKql('kql6')">copy</button></div>
+        <div class="response-panel" id="resp6"></div>
+      </div>
+    </div>
+
+    <!-- ────────────────────────────────────────────────────────────────── -->
+    <!-- SECTION 7 & 8 — ALERTS & PLATFORM                                 -->
+    <!-- ────────────────────────────────────────────────────────────────── -->
+    <div class="section-header" style="margin-top:18px">
+      <span class="col-yellow" style="font-size:16px">🔔</span>
+      <h2>Alerting &amp; Platform Comparison</h2>
+      <div class="section-line"></div>
+    </div>
+    <div class="cards">
+      <!-- Alerts -->
+      <div class="card" id="card7">
+        <div class="card-head">
+          <div class="card-icon bg-yellow"><span>🔔</span></div>
+          <div class="card-meta">
+            <h3><span class="card-num col-yellow" style="background:rgba(255,210,0,0.15)">§7</span>Alerts &amp; Action Groups</h3>
+          </div>
+        </div>
+        <p class="card-desc">Three metric alerts deployed via Bicep (response time &gt;3s, failures &gt;10, exceptions &gt;5). Alerts → Action Group → email. All as code, version-controlled.</p>
+        <div class="telemetry-tags">
+          <span class="tag col-yellow bg-yellow">metricAlerts</span>
+          <span class="tag col-orange bg-orange">actionGroups</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-warning" onclick="section7_latency()">🐢 Spike Latency (10 slow)</button>
+          <button class="btn btn-danger"  onclick="section7_errors()">💥 Spike Errors (20×)</button>
+          <button class="btn btn-portal"  onclick="openMonitorAlerts()">🌐 Azure Monitor Alerts →</button>
+        </div>
+        <p class="card-desc" style="color:var(--yellow);font-size:0.72rem">⏱ Wait ~5 min after triggering — alert evaluates on a 5-min window. Check your email for Action Group notification.</p>
+        <div class="response-panel" id="resp7"></div>
+      </div>
+
+      <!-- Windows vs Linux -->
+      <div class="card" id="card8">
+        <div class="card-head">
+          <div class="card-icon bg-teal"><span>⚖️</span></div>
+          <div class="card-meta">
+            <h3><span class="card-num col-teal" style="background:rgba(0,180,216,0.15)">§8</span>Windows vs Linux</h3>
+          </div>
+        </div>
+        <p class="card-desc">Same codebase, same SDK — deployed to both plans. SDK telemetry has full parity. Key differences: Windows supports Profiler &amp; Snapshot Debugger.</p>
+        <div class="telemetry-tags">
+          <span class="tag col-teal bg-teal">cloud_RoleName</span>
+          <span class="tag col-azure bg-azure">platform</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-teal" onclick="section8_compare()">⚖️ Compare Both Platforms</button>
+        </div>
+        <div class="platform-grid" id="platformGrid" style="display:none">
+          <div class="platform-card">
+            <h4 class="col-azure">🪟 Windows</h4>
+            <div class="result-line" id="winResult">—</div>
+          </div>
+          <div class="platform-card">
+            <h4 class="col-teal">🐧 Linux</h4>
+            <div class="result-line" id="linuxResult">—</div>
+          </div>
+        </div>
+        <div class="kql-block" id="kql8">// Compare platforms via telemetry:
+requests | where timestamp > ago(1h)
+| extend platform = iif(cloud_RoleName contains "linux","Linux","Windows")
+| summarize avgDuration=round(avg(duration),2), requestCount=count() by platform<button class="kql-copy" onclick="copyKql('kql8')">copy</button></div>
+        <table class="feat-table" style="margin-top:6px">
+          <tr><th>Feature</th><th>Windows</th><th>Linux</th></tr>
+          <tr><td>SDK Telemetry</td><td class="check-y">✓</td><td class="check-y">✓</td></tr>
+          <tr><td>Live Metrics</td><td class="check-y">✓</td><td class="check-y">✓</td></tr>
+          <tr><td>Custom Events/Metrics</td><td class="check-y">✓</td><td class="check-y">✓</td></tr>
+          <tr><td>Dependency Tracking</td><td class="check-y">✓</td><td class="check-y">✓</td></tr>
+          <tr><td>Application Map</td><td class="check-y">✓</td><td class="check-y">✓</td></tr>
+          <tr><td>Profiler</td><td class="check-y">✓</td><td class="check-n">✗</td></tr>
+          <tr><td>Snapshot Debugger</td><td class="check-y">✓</td><td class="check-n">✗</td></tr>
+        </table>
+      </div>
+    </div>
+
+    <div style="height:32px"></div>
+  </div><!-- /main-scroll -->
+
+  <!-- ── Sidebar: Telemetry Activity Feed ──────────────────────────────── -->
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <h3>📨 Telemetry Activity</h3>
+      <div class="live-dot"></div>
+    </div>
+    <div class="activity-feed" id="activityFeed">
+      <div style="padding:20px;text-align:center;color:#9aa0b8;font-size:0.78rem">
+        Fire a request to see telemetry here...
+      </div>
+    </div>
+    <div class="sidebar-stats">
+      <div class="stat"><div class="stat-val col-azure" id="statReqs">0</div><div class="stat-lbl">Requests</div></div>
+      <div class="stat"><div class="stat-val col-red" id="statErrs">0</div><div class="stat-lbl">Errors</div></div>
+      <div class="stat"><div class="stat-val col-purple" id="statEvents">0</div><div class="stat-lbl">Events</div></div>
+    </div>
+  </div>
+</div><!-- /layout -->
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// Config helpers
+// ═══════════════════════════════════════════════════════════════════════════
+function baseWin()   { return (document.getElementById('cfgWin').value || window.location.origin).replace(/\/$/, ''); }
+function baseLinux() { return (document.getElementById('cfgLinux').value || '').replace(/\/$/, ''); }
+function portalUrl() { return (document.getElementById('cfgPortal').value || '').replace(/\/$/, ''); }
+
+// Auto-fill API base URL to current origin if on App Service
+(function() {
+  const origin = window.location.origin;
+  if (origin !== 'null' && !origin.startsWith('file')) {
+    document.getElementById('cfgWin').value = origin;
+  }
+})();
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Stats
+// ═══════════════════════════════════════════════════════════════════════════
+let totalReqs = 0, totalErrs = 0, totalEvents = 0;
+function incReqs(err) {
+  totalReqs++;
+  if (err) totalErrs++;
+  document.getElementById('statReqs').textContent  = totalReqs;
+  document.getElementById('statErrs').textContent  = totalErrs;
+}
+function incEvents() {
+  totalEvents++;
+  document.getElementById('statEvents').textContent = totalEvents;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Activity Feed
+// ═══════════════════════════════════════════════════════════════════════════
+const TELEMETRY_HINTS = {
+  '/api/weatherforecast': ['requests', 'customEvents(WeatherForecastServed)'],
+  '/api/orders':          ['requests', 'customEvents(OrderPlaced)', 'customMetrics(Revenue)'],
+  '/api/orders/slow':     ['requests', 'customEvents(SlowOrderSimulated)'],
+  '/api/orders/error':    ['requests', 'exceptions(InvalidOperationException)'],
+  '/api/orders/random-error': ['requests', 'exceptions(maybe)'],
+  '/api/orders/':         ['requests', 'dependencies(HTTP→jsonplaceholder)', 'customEvents(OrderLookedUp)'],
+  '/api/health':          ['requests'],
+  '/healthz':             [],
+};
+
+function addActivity(method, url, status, durationMs) {
+  const feed = document.getElementById('activityFeed');
+  const firstChild = feed.querySelector('div[style]');
+  if (firstChild) firstChild.remove();
+
+  const path = url.replace(/^https?:\/\/[^/]+/, '');
+  const isErr = status >= 400;
+  incReqs(isErr);
+
+  // Pick telemetry hint
+  let hints = [];
+  for (const [k, v] of Object.entries(TELEMETRY_HINTS)) {
+    if (path.startsWith(k)) { hints = v; break; }
+  }
+
+  const now = new Date();
+  const timeStr = now.toTimeString().slice(0,8);
+  const statusClass = status >= 500 ? 'status-5xx' : status >= 400 ? 'status-4xx' : 'status-2xx';
+  const methodClass = method === 'POST' ? 'method-post' : method === 'DELETE' ? 'method-delete' : 'method-get';
+
+  const item = document.createElement('div');
+  item.className = 'activity-item';
+  item.innerHTML = `
+    <div class="activity-time">${timeStr}</div>
+    <div>
+      <span class="activity-method ${methodClass}">${method}</span>
+      <span class="activity-url">${path}</span>
+    </div>
+    <div>
+      <span class="activity-status ${statusClass}">${status}</span>
+      <span class="activity-time" style="margin-left:6px">${durationMs}ms</span>
+    </div>
+    ${hints.length ? `<div class="activity-telemetry">→ ${hints.join(' · ')}</div>` : ''}
+  `;
+  feed.insertBefore(item, feed.firstChild);
+
+  // Keep max 50 items
+  const items = feed.querySelectorAll('.activity-item');
+  if (items.length > 50) items[items.length - 1].remove();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Core API call wrapper
+// ═══════════════════════════════════════════════════════════════════════════
+async function callApi(method, url, body, respId, label) {
+  const start = Date.now();
+  let status = 0;
+  try {
+    const opts = {
+      method,
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }
+    };
+    if (body) opts.body = JSON.stringify(body);
+    const res = await fetch(url, opts);
+    status = res.status;
+    const elapsed = Date.now() - start;
+    addActivity(method, url, status, elapsed);
+    let data;
+    try { data = await res.json(); } catch { data = await res.text(); }
+    if (respId) appendResp(respId, { label, status, elapsed, data }, status >= 400);
+    return { ok: res.ok, status, data };
+  } catch(e) {
+    const elapsed = Date.now() - start;
+    addActivity(method, url, 0, elapsed);
+    if (respId) appendResp(respId, { label, error: e.message }, true);
+    return { ok: false, status: 0, error: e.message };
+  }
+}
+
+function appendResp(id, payload, isErr) {
+  const panel = document.getElementById(id);
+  if (!panel) return;
+  panel.classList.add('visible');
+  const cls = isErr ? 'response-error' : 'response-success';
+  const line = document.createElement('div');
+  const ts = new Date().toTimeString().slice(0,8);
+  if (payload.error) {
+    line.innerHTML = `<span class="response-muted">[${ts}]</span> <span class="response-error">✗ ${payload.label || ''} — ${payload.error}</span>`;
+  } else {
+    const dataStr = typeof payload.data === 'object' ? JSON.stringify(payload.data) : payload.data;
+    const truncated = dataStr && dataStr.length > 200 ? dataStr.slice(0,200) + '…' : dataStr;
+    line.innerHTML = `<span class="response-muted">[${ts}] HTTP ${payload.status} (${payload.elapsed}ms)</span> <span class="${cls}">${payload.label ? payload.label + ' → ' : ''}${truncated || ''}</span>`;
+  }
+  panel.appendChild(line);
+  panel.scrollTop = panel.scrollHeight;
+}
+
+function clearResp(id) {
+  const p = document.getElementById(id);
+  if (p) { p.innerHTML = ''; p.classList.remove('visible'); }
+}
+
+function setCardActive(id) {
+  document.querySelectorAll('.card').forEach(c => c.classList.remove('active-card'));
+  document.getElementById(id)?.classList.add('active-card');
+}
+
+function disableBtn(btn) { btn.disabled = true; const orig = btn.innerHTML; btn.innerHTML = `<span class="spinner"></span> Running…`; return orig; }
+function enableBtn(btn, orig) { btn.disabled = false; btn.innerHTML = orig; }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Health Check
+// ═══════════════════════════════════════════════════════════════════════════
+async function checkHealth() {
+  async function ping(url, chipId, label) {
+    const chip = document.getElementById(chipId);
+    chip.className = 'status-chip unknown'; chip.textContent = `${label}: checking…`;
+    try {
+      const r = await fetch(`${url}/api/health`);
+      if (r.ok) {
+        chip.className = 'status-chip online'; chip.textContent = `${label}: online`;
+      } else {
+        chip.className = 'status-chip offline'; chip.textContent = `${label}: HTTP ${r.status}`;
+      }
+    } catch {
+      chip.className = 'status-chip offline'; chip.textContent = `${label}: offline`;
+    }
+  }
+  await Promise.all([
+    ping(baseWin(), 'statusChipWin', 'Win'),
+    baseLinux() ? ping(baseLinux(), 'statusChipLinux', 'Linux') : null
+  ].filter(Boolean));
+}
+checkHealth();
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Portal Navigation
+// ═══════════════════════════════════════════════════════════════════════════
+function openPortal(blade) {
+  const base = portalUrl();
+  if (!base) { toast('Paste your App Insights portal URL in the config bar first'); return; }
+  window.open(`${base}/${blade}`, '_blank');
+}
+function openPortalLogs(eventName) {
+  const base = portalUrl();
+  if (!base) { toast('Paste your App Insights portal URL in the config bar first'); return; }
+  window.open(`${base}/logs`, '_blank');
+}
+function openMonitorAlerts() {
+  window.open('https://portal.azure.com/#view/Microsoft_Azure_Monitoring/AzureMonitoringBrowseBlade/~/alertsV2', '_blank');
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Toast
+// ═══════════════════════════════════════════════════════════════════════════
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2500);
+}
+function copyKql(id) {
+  const block = document.getElementById(id);
+  const text = block.textContent.replace('copy','').trim();
+  navigator.clipboard.writeText(text).then(() => toast('KQL copied to clipboard!'));
+}
+function clearAll() {
+  [1,2,3,4,5,6,7,8].forEach(i => clearResp('resp'+i));
+  document.querySelectorAll('.card').forEach(c => c.classList.remove('active-card'));
+  const pg = document.getElementById('platformGrid');
+  if (pg) pg.style.display = 'none';
+  totalReqs=0; totalErrs=0; totalEvents=0;
+  document.getElementById('statReqs').textContent='0';
+  document.getElementById('statErrs').textContent='0';
+  document.getElementById('statEvents').textContent='0';
+  document.getElementById('activityFeed').innerHTML='<div style="padding:20px;text-align:center;color:var(--muted);font-size:0.78rem">Cleared. Fire a request to see telemetry here...</div>';
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 1 — Live Metrics burst
+// ═══════════════════════════════════════════════════════════════════════════
+async function section1_burst() {
+  const btn = event.currentTarget;
+  const orig = disableBtn(btn);
+  setCardActive('card1');
+  clearResp('resp1');
+  const base = baseWin();
+  const calls = [
+    ...Array(5).fill(`${base}/api/weatherforecast`),
+    ...Array(5).fill(`${base}/api/health`),
+    ...Array(5).fill(`${base}/api/orders/1`),
+    ...Array(5).fill(`${base}/api/orders/error`),
+  ];
+  appendResp('resp1', { label: '⚡ Firing 20 requests in parallel…', status: null, elapsed: 0, data: '' }, false);
+  await Promise.all(calls.map((url,i) => callApi('GET', url, null, null, '')));
+  appendResp('resp1', { label: '✓ 20 requests fired — check Live Metrics portal blade', status: 200, elapsed: 0, data: '' }, false);
+  toast('20 requests fired — open Live Metrics in the portal!');
+  enableBtn(btn, orig);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 2 — Performance
+// ═══════════════════════════════════════════════════════════════════════════
+async function section2_normal() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card2'); clearResp('resp2');
+  const base = baseWin();
+  for (let i=1; i<=5; i++) {
+    await callApi('GET', `${base}/api/orders/${i}`, null, 'resp2', `Order #${i}`);
+  }
+  enableBtn(btn, orig);
+}
+async function section2_slow() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card2');
+  appendResp('resp2', { label: '🐢 Firing 3 slow requests (3-8s each)…', status: null, elapsed: 0, data: '' }, false);
+  const base = baseWin();
+  await Promise.all([1,2,3].map(i => callApi('GET', `${base}/api/orders/slow`, null, 'resp2', `Slow #${i}`)));
+  toast('Slow requests fired — check Performance blade (may take a moment to appear)');
+  enableBtn(btn, orig);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 3 — Custom Events
+// ═══════════════════════════════════════════════════════════════════════════
+async function section3_placeOrder() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card3');
+  const body = {
+    customerTier:  document.getElementById('orderTier').value,
+    paymentMethod: document.getElementById('orderPayment').value,
+    total:         parseFloat(document.getElementById('orderTotal').value),
+    itemCount:     parseInt(document.getElementById('orderItems').value)
+  };
+  const res = await callApi('POST', `${baseWin()}/api/orders`, body, 'resp3', `OrderPlaced (${body.customerTier})`);
+  if (res.ok) { incEvents(); toast(`Order placed! TrackEvent("OrderPlaced", tier=${body.customerTier}, total=$${body.total})`); }
+  enableBtn(btn, orig);
+}
+async function section3_bulk() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card3');
+  const tiers   = ['Gold','Gold','Silver','Standard','Standard'];
+  const methods = ['CreditCard','PayPal','CreditCard','BankTransfer','CreditCard'];
+  const totals  = [299.99,149.50,89.00,499.00,19.99];
+  for (let i=0; i<tiers.length; i++) {
+    const body = { customerTier: tiers[i], paymentMethod: methods[i], total: totals[i], itemCount: Math.ceil(Math.random()*5)+1 };
+    const res = await callApi('POST', `${baseWin()}/api/orders`, body, 'resp3', `${tiers[i]} $${totals[i]}`);
+    if (res.ok) incEvents();
+    await sleep(300);
+  }
+  toast('5 orders placed across Gold/Silver/Standard tiers — run the KQL query!');
+  enableBtn(btn, orig);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 4 — Distributed Tracing
+// ═══════════════════════════════════════════════════════════════════════════
+async function section4_trace(id) {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card4');
+  const res = await callApi('GET', `${baseWin()}/api/orders/${id}`, null, 'resp4', `GET /api/orders/${id}`);
+  if (res.ok) {
+    const opId = 'Check Transaction Search → look for operation with HTTP dep to jsonplaceholder.typicode.com';
+    appendResp('resp4', { label: `🔗 Distributed trace: request + HTTP dependency correlated by operation_Id`, status: 200, elapsed: 0, data: '' }, false);
+    toast('Dependency tracked! Open Transaction Search in App Insights portal');
+  }
+  enableBtn(btn, orig);
+}
+async function section4_multi() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card4');
+  clearResp('resp4');
+  for (let i=1; i<=5; i++) {
+    await callApi('GET', `${baseWin()}/api/orders/${i}`, null, 'resp4', `Order #${i} (with HTTP dep)`);
+    await sleep(400);
+  }
+  toast('5 distributed traces fired — use KQL to find operation_Id and see full trace');
+  enableBtn(btn, orig);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 5 — Failures
+// ═══════════════════════════════════════════════════════════════════════════
+async function section5_error() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card5');
+  await callApi('GET', `${baseWin()}/api/orders/error`, null, 'resp5', 'InvalidOperationException + TrackException()');
+  toast('Exception tracked! Check Failures blade → drill to stack trace + custom properties');
+  enableBtn(btn, orig);
+}
+async function section5_random() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card5');
+  clearResp('resp5');
+  const base = baseWin();
+  appendResp('resp5', { label: '🎲 Firing 10x /random-error (50% failure rate)…', status: null, elapsed:0, data:'' }, false);
+  await Promise.all(
+    Array(10).fill(null).map((_, i) => callApi('GET', `${base}/api/orders/random-error`, null, 'resp5', `#${i+1}`))
+  );
+  toast('Mix of successes and failures fired — Failures blade will show the failure rate');
+  enableBtn(btn, orig);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 6 — Application Map
+// ═══════════════════════════════════════════════════════════════════════════
+async function section6_populate() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card6');
+  clearResp('resp6');
+  const base = baseWin();
+  appendResp('resp6', { label: '🗺️ Firing 15 requests with outbound HTTP deps…', status: null, elapsed:0, data:'' }, false);
+  await Promise.all([
+    ...Array(5).fill(null).map((_,i) => callApi('GET', `${base}/api/orders/${i+1}`, null, null, '')),
+    ...Array(5).fill(null).map(() => callApi('GET', `${base}/api/weatherforecast`, null, null, '')),
+    ...Array(5).fill(null).map(() => callApi('GET', `${base}/api/health`, null, null, '')),
+  ]);
+  appendResp('resp6', { label: '✓ 15 requests fired — App Map will show the jsonplaceholder dependency node', status: 200, elapsed:0, data:'' }, false);
+  toast('Requests fired — open Application Map in the portal!');
+  enableBtn(btn, orig);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 7 — Alerts
+// ═══════════════════════════════════════════════════════════════════════════
+async function section7_latency() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card7');
+  clearResp('resp7');
+  const base = baseWin();
+  appendResp('resp7', { label: '🐢 Firing 10 slow requests to spike avg response time above 3s…', status: null, elapsed:0, data:'' }, false);
+  await Promise.all(Array(10).fill(null).map(() => callApi('GET', `${base}/api/orders/slow`, null, 'resp7', 'slow')));
+  toast('Latency spike fired — alert evaluates in 5 min. Check Azure Monitor → Alerts');
+  enableBtn(btn, orig);
+}
+async function section7_errors() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card7');
+  const base = baseWin();
+  appendResp('resp7', { label: '💥 Firing 20 exception requests to breach error threshold…', status: null, elapsed:0, data:'' }, false);
+  await Promise.all(Array(20).fill(null).map(() => callApi('GET', `${base}/api/orders/error`, null, null, '')));
+  appendResp('resp7', { label: '✓ 20 exceptions fired — check "Exception Spike" alert in 5 min', status: 500, elapsed:0, data:'' }, false);
+  toast('Exception spike fired — check Azure Monitor Alerts in ~5 minutes');
+  enableBtn(btn, orig);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SECTION 8 — Win vs Linux
+// ═══════════════════════════════════════════════════════════════════════════
+async function section8_compare() {
+  const btn = event.currentTarget; const orig = disableBtn(btn);
+  setCardActive('card8');
+  document.getElementById('platformGrid').style.display = 'grid';
+  document.getElementById('winResult').textContent = 'Loading…';
+  document.getElementById('linuxResult').textContent = baseLinux() ? 'Loading…' : 'Configure Linux URL above';
+
+  const [winRes, linuxRes] = await Promise.all([
+    callApi('GET', `${baseWin()}/api/health`,   null, null, 'Windows'),
+    baseLinux() ? callApi('GET', `${baseLinux()}/api/health`, null, null, 'Linux') : Promise.resolve(null),
+  ]);
+
+  if (winRes?.ok) {
+    const d = winRes.data;
+    document.getElementById('winResult').innerHTML = `<span class="col-green-lt">● Online</span><br>Machine: ${d.machineName}<br>Env: ${d.environment}<br>Time: ${new Date(d.timestamp).toLocaleTimeString()}`;
+  } else {
+    document.getElementById('winResult').textContent = '✗ Offline or not configured';
+  }
+
+  if (linuxRes?.ok) {
+    const d = linuxRes.data;
+    document.getElementById('linuxResult').innerHTML = `<span class="col-green-lt">● Online</span><br>Machine: ${d.machineName}<br>Env: ${d.environment}<br>Time: ${new Date(d.timestamp).toLocaleTimeString()}`;
+  } else if (baseLinux()) {
+    document.getElementById('linuxResult').textContent = '✗ Offline';
+  }
+
+  toast('Both platforms called — note different machine names, same App Insights backend!');
+  enableBtn(btn, orig);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Full Demo
+// ═══════════════════════════════════════════════════════════════════════════
+async function runFullDemo() {
+  const btn = document.getElementById('btnRunAll');
+  const orig = disableBtn(btn);
+  clearAll();
+  toast('🚀 Full demo starting — running all sections…');
+  
+  await section1_burst_auto();   await sleep(1500);
+  await section2_slow_auto();    await sleep(1000);
+  await section3_bulk_auto();    await sleep(800);
+  await section4_multi_auto();   await sleep(800);
+  await section5_random_auto();  await sleep(800);
+  await section6_populate_auto(); await sleep(800);
+  await section7_errors_auto();  await sleep(800);
+  await section8_compare_auto(); await sleep(500);
+
+  toast('✅ Full demo complete! Open the App Insights portal to explore telemetry.');
+  enableBtn(btn, orig);
+}
+
+async function section1_burst_auto() {
+  setCardActive('card1'); clearResp('resp1');
+  const base = baseWin();
+  appendResp('resp1', { label: '⚡ Firing 20 requests…', status: null, elapsed:0, data:'' }, false);
+  await Promise.all([
+    ...Array(5).fill(`${base}/api/weatherforecast`),
+    ...Array(5).fill(`${base}/api/health`),
+    ...Array(5).fill(`${base}/api/orders/1`),
+    ...Array(5).fill(`${base}/api/orders/error`),
+  ].map(url => callApi('GET', url, null, null, '')));
+  appendResp('resp1', { label: '✓ Done', status:200, elapsed:0, data:'' }, false);
+}
+async function section2_slow_auto() {
+  setCardActive('card2'); clearResp('resp2');
+  await Promise.all(Array(3).fill(null).map((_,i) => callApi('GET', `${baseWin()}/api/orders/slow`, null, 'resp2', `Slow #${i+1}`)));
+}
+async function section3_bulk_auto() {
+  setCardActive('card3'); clearResp('resp3');
+  const tiers = ['Gold','Silver','Standard','Gold','Standard'];
+  const totals = [199.99,89.50,49.00,399.00,29.99];
+  for (let i=0;i<tiers.length;i++) {
+    const res = await callApi('POST', `${baseWin()}/api/orders`, { customerTier:tiers[i], paymentMethod:'CreditCard', total:totals[i], itemCount:i+1 }, 'resp3', tiers[i]);
+    if (res.ok) incEvents();
+    await sleep(200);
+  }
+}
+async function section4_multi_auto() {
+  setCardActive('card4'); clearResp('resp4');
+  for (let i=1;i<=5;i++) { await callApi('GET', `${baseWin()}/api/orders/${i}`, null, 'resp4', `Order #${i}`); await sleep(300); }
+}
+async function section5_random_auto() {
+  setCardActive('card5'); clearResp('resp5');
+  await Promise.all(Array(10).fill(null).map(() => callApi('GET', `${baseWin()}/api/orders/random-error`, null, null, '')));
+  await Promise.all(Array(5).fill(null).map(() => callApi('GET', `${baseWin()}/api/orders/error`, null, null, '')));
+}
+async function section6_populate_auto() {
+  setCardActive('card6'); clearResp('resp6');
+  await Promise.all([...Array(5).fill(null).map((_,i)=>callApi('GET',`${baseWin()}/api/orders/${i+1}`,null,null,'')), ...Array(5).fill(null).map(()=>callApi('GET',`${baseWin()}/api/weatherforecast`,null,null,''))]);
+}
+async function section7_errors_auto() {
+  setCardActive('card7'); clearResp('resp7');
+  await Promise.all(Array(15).fill(null).map(()=>callApi('GET',`${baseWin()}/api/orders/error`,null,null,'')));
+}
+async function section8_compare_auto() { await section8_compare(); }
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+</script>
+</body>
+</html>
