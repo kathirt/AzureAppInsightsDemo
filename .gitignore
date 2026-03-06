@@ -46,3 +46,6 @@ appsettings.Development.json
 ## Zencoder / Zenflow
 .zencoder/
 .zenflow/
+
+## Demo guides
+docs/DEMO-GUIDE*
